@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.SignalR;
 // using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
+using Resend;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -168,6 +169,7 @@ builder.Services.AddScoped<ActivityLogService>();
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<TicketCacheService>();
 builder.Services.AddScoped<DashboardService>();
+builder.Services.AddScoped<IEmailService, EmailService>();
 
 builder.Services.AddScoped<AuditSaveChangesInterceptor>();
 
@@ -178,6 +180,14 @@ builder.Services.AddDbContext<AppDbContext>((serviceProvider, options) =>
 
     options.AddInterceptors(
         serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
+});
+
+builder.Services.AddResend(options =>
+{
+    options.ApiToken =
+        builder.Configuration["Email:ApiKey"]
+        ?? throw new InvalidOperationException(
+            "Email API key is not configured.");
 });
 
 var app = builder.Build();
