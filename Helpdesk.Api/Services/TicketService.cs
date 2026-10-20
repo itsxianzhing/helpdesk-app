@@ -16,18 +16,24 @@ public class TicketService : BaseService
     private readonly ActivityLogService _activityLogService;
     private readonly NotificationService _notificationService;
     private readonly TicketCacheService _ticketCacheService;
+    private readonly IEmailQueue _emailQueue;
+    private readonly ILogger<TicketService> _logger;
 
     public TicketService(
         AppDbContext context,
         CurrentUserService currentUserService,
         ActivityLogService activityLogService,
         NotificationService notificationService,
-        TicketCacheService ticketCacheService)
+        TicketCacheService ticketCacheService,
+        IEmailQueue emailQueue,
+        ILogger<TicketService> logger)
         : base(context, currentUserService)
     {
         _activityLogService = activityLogService;
         _notificationService = notificationService;
         _ticketCacheService = ticketCacheService;
+        _emailQueue = emailQueue;
+        _logger = logger;
     }
 
     private async Task<Ticket> GetTicketOrThrow(
@@ -215,20 +221,25 @@ public class TicketService : BaseService
 
             var notifications = new List<Notification>();
 
-            var adminIds = await Context.Users
+            var admins = await Context.Users
                 .Where(u => u.Role == Role.Admin)
-                .Select(u => u.Id)
+                .Select(u => new
+                {
+                    u.Id,
+                    u.Email
+                })
                 .ToListAsync(cancellationToken);
 
-            foreach (var adminId in adminIds)
+            foreach (var admin in admins)
             {
                 var notification = _notificationService.Add(
-                    userId: adminId,
+                    userId: admin.Id,
                     type: "TicketCreated",
                     title: "New ticket created",
                     message: $"A new ticket \"{ticket.Title}\" has been created.",
                     entityType: "Ticket",
-                    entityId: ticket.Id);
+                    entityId: ticket.Id
+                );
 
                 notifications.Add(notification);
             }
@@ -243,6 +254,46 @@ public class TicketService : BaseService
 
             await _notificationService.SendCreated(
                 notifications);
+
+            foreach (var admin in admins)
+            {
+                if (string.IsNullOrWhiteSpace(admin.Email))
+                {
+                    _logger.LogWarning(
+                        "Skipping ticket email because admin {AdminId} has no email.",
+                        admin.Id);
+
+                    continue;
+                }
+
+                var emailJob = new EmailJob(
+                    JobId: Guid.NewGuid(),
+                    To: admin.Email,
+                    TicketNumber: ticket.TicketNumber,
+                    Title: ticket.Title,
+                    Description: ticket.Description,
+                    EnqueuedAt: DateTimeOffset.UtcNow
+                );
+
+                try
+                {
+                    await _emailQueue.EnqueueAsync(emailJob);
+
+                    _logger.LogInformation(
+                        "Email job {JobId} queued for ticket {TicketNumber}, admin {AdminId}.",
+                        emailJob.JobId,
+                        ticket.TicketNumber,
+                        admin.Id);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(
+                        ex,
+                        "Failed to enqueue email for ticket {TicketNumber}, admin {AdminId}.",
+                        ticket.TicketNumber,
+                        admin.Id);
+                }
+            }
 
             return await GetById(
                 ticket.Id,
