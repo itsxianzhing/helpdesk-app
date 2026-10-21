@@ -157,6 +157,37 @@ namespace Helpdesk.Migrations
                     b.ToTable("Notifications");
                 });
 
+            modelBuilder.Entity("Helpdesk.Models.OutboxMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastError")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("ProcessedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("OutboxMessages");
+                });
+
             modelBuilder.Entity("Helpdesk.Models.RefreshToken", b =>
                 {
                     b.Property<int>("Id")
@@ -364,7 +395,7 @@ namespace Helpdesk.Migrations
             modelBuilder.Entity("Helpdesk.Models.Notification", b =>
                 {
                     b.HasOne("Helpdesk.Models.User", "User")
-                        .WithMany()
+                        .WithMany("Notifications")
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
@@ -402,6 +433,8 @@ namespace Helpdesk.Migrations
             modelBuilder.Entity("Helpdesk.Models.User", b =>
                 {
                     b.Navigation("Comments");
+
+                    b.Navigation("Notifications");
 
                     b.Navigation("RefreshTokens");
 

@@ -172,6 +172,7 @@ builder.Services.AddScoped<DashboardService>();
 builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddSingleton<IEmailQueue, EmailQueueService>();
 builder.Services.AddHostedService<EmailBackgroundWorker>();
+builder.Services.AddHostedService<OutboxBackgroundWorker>();
 
 builder.Services.AddScoped<AuditSaveChangesInterceptor>();
 

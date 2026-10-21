@@ -8,6 +8,7 @@ using Helpdesk.Mappers;
 using Helpdesk.Models;
 using Helpdesk.Extensions;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 namespace Helpdesk.Services;
 
@@ -244,17 +245,6 @@ public class TicketService : BaseService
                 notifications.Add(notification);
             }
 
-            await Context.SaveChangesAsync(
-                cancellationToken);
-
-            await transaction.CommitAsync(
-                cancellationToken);
-
-            await _ticketCacheService.InvalidateAllAsync();
-
-            await _notificationService.SendCreated(
-                notifications);
-
             foreach (var admin in admins)
             {
                 if (string.IsNullOrWhiteSpace(admin.Email))
@@ -275,25 +265,23 @@ public class TicketService : BaseService
                     EnqueuedAt: DateTimeOffset.UtcNow
                 );
 
-                try
+                Context.OutboxMessages.Add(new OutboxMessage
                 {
-                    await _emailQueue.EnqueueAsync(emailJob);
-
-                    _logger.LogInformation(
-                        "Email job {JobId} queued for ticket {TicketNumber}, admin {AdminId}.",
-                        emailJob.JobId,
-                        ticket.TicketNumber,
-                        admin.Id);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(
-                        ex,
-                        "Failed to enqueue email for ticket {TicketNumber}, admin {AdminId}.",
-                        ticket.TicketNumber,
-                        admin.Id);
-                }
+                    Type = "TicketCreatedEmail",
+                    Payload = JsonSerializer.Serialize(emailJob)
+                });
             }
+
+            await Context.SaveChangesAsync(
+                cancellationToken);
+
+            await transaction.CommitAsync(
+                cancellationToken);
+
+            await _ticketCacheService.InvalidateAllAsync();
+
+            await _notificationService.SendCreated(
+                notifications);
 
             return await GetById(
                 ticket.Id,
