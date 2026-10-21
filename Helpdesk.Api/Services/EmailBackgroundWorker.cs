@@ -1,4 +1,3 @@
-using Helpdesk.Models;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -26,22 +25,43 @@ public sealed class EmailBackgroundWorker : BackgroundService
     {
         _logger.LogInformation("Email background worker started.");
 
+        await _emailQueue.EnsureConsumerGroupAsync();
+
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                var job = await _emailQueue.DequeueAsync();
+                var message = await _emailQueue.ReadAsync();
 
-                if (job is null)
+                if (message is null)
                 {
                     await Task.Delay(
                         TimeSpan.FromSeconds(1),
-                        stoppingToken);
+                        stoppingToken
+                    );
 
                     continue;
                 }
 
-                await ProcessJobAsync(job, stoppingToken);
+                using var scope = _scopeFactory.CreateScope();
+
+                var emailService = scope.ServiceProvider
+                    .GetRequiredService<IEmailService>();
+
+                await emailService.SendTicketCreatedEmailAsync(
+                    message.Job.To,
+                    message.Job.TicketNumber,
+                    message.Job.Title,
+                    message.Job.Description
+                );
+
+                await _emailQueue.CompleteAsync(message.StreamId);
+
+                _logger.LogInformation(
+                    "Email job {JobId} completed. Stream ID: {StreamId}",
+                    message.Job.JobId,
+                    message.StreamId
+                );
             }
             catch (OperationCanceledException)
                 when (stoppingToken.IsCancellationRequested)
@@ -52,55 +72,16 @@ public sealed class EmailBackgroundWorker : BackgroundService
             {
                 _logger.LogError(
                     ex,
-                    "An error occurred in the email background worker.");
+                    "Email background worker failed to process a message."
+                );
 
                 await Task.Delay(
                     TimeSpan.FromSeconds(2),
-                    stoppingToken);
+                    stoppingToken
+                );
             }
         }
 
         _logger.LogInformation("Email background worker stopped.");
-    }
-
-    private async Task ProcessJobAsync(
-        EmailJob job,
-        CancellationToken stoppingToken)
-    {
-        try
-        {
-            using var scope = _scopeFactory.CreateScope();
-
-            var emailService = scope.ServiceProvider
-                .GetRequiredService<IEmailService>();
-
-            await emailService.SendTicketCreatedEmailAsync(
-                job.To,
-                job.TicketNumber,
-                job.Title,
-                job.Description);
-
-            await _emailQueue.CompleteAsync(job);
-
-            _logger.LogInformation(
-                "Email job {JobId} completed for ticket {TicketNumber}.",
-                job.JobId,
-                job.TicketNumber);
-        }
-        catch (OperationCanceledException)
-            when (stoppingToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(
-                ex,
-                "Email job {JobId} failed for ticket {TicketNumber}.",
-                job.JobId,
-                job.TicketNumber);
-
-            // Job remains in the processing list for recovery.
-        }
     }
 }
