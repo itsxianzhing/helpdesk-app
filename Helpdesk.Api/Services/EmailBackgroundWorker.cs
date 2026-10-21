@@ -1,3 +1,4 @@
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -23,7 +24,9 @@ public sealed class EmailBackgroundWorker : BackgroundService
     protected override async Task ExecuteAsync(
         CancellationToken stoppingToken)
     {
-        _logger.LogInformation("Email background worker started.");
+        _logger.LogInformation(
+            "Email background worker started."
+        );
 
         await _emailQueue.EnsureConsumerGroupAsync();
 
@@ -43,25 +46,50 @@ public sealed class EmailBackgroundWorker : BackgroundService
                     continue;
                 }
 
-                using var scope = _scopeFactory.CreateScope();
+                try
+                {
+                    using var scope = _scopeFactory.CreateScope();
 
-                var emailService = scope.ServiceProvider
-                    .GetRequiredService<IEmailService>();
+                    var emailService = scope.ServiceProvider
+                        .GetRequiredService<IEmailService>();
 
-                await emailService.SendTicketCreatedEmailAsync(
-                    message.Job.To,
-                    message.Job.TicketNumber,
-                    message.Job.Title,
-                    message.Job.Description
-                );
+                    await emailService.SendTicketCreatedEmailAsync(
+                        message.Job.To,
+                        message.Job.TicketNumber,
+                        message.Job.Title,
+                        message.Job.Description
+                    );
 
-                await _emailQueue.CompleteAsync(message.StreamId);
+                    await _emailQueue.CompleteAsync(
+                        message.StreamId
+                    );
 
-                _logger.LogInformation(
-                    "Email job {JobId} completed. Stream ID: {StreamId}",
-                    message.Job.JobId,
-                    message.StreamId
-                );
+                    _logger.LogInformation(
+                        "Email job {JobId} completed. " +
+                        "Stream ID: {StreamId}",
+                        message.Job.JobId,
+                        message.StreamId
+                    );
+                }
+                catch (OperationCanceledException)
+                    when (stoppingToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(
+                        ex,
+                        "Email job {JobId} failed on attempt {Attempt}.",
+                        message.Job.JobId,
+                        message.Attempts + 1
+                    );
+
+                    await _emailQueue.RetryOrDeadLetterAsync(
+                        message,
+                        ex.Message
+                    );
+                }
             }
             catch (OperationCanceledException)
                 when (stoppingToken.IsCancellationRequested)
@@ -72,7 +100,7 @@ public sealed class EmailBackgroundWorker : BackgroundService
             {
                 _logger.LogError(
                     ex,
-                    "Email background worker failed to process a message."
+                    "Email background worker encountered an error."
                 );
 
                 await Task.Delay(
@@ -82,6 +110,8 @@ public sealed class EmailBackgroundWorker : BackgroundService
             }
         }
 
-        _logger.LogInformation("Email background worker stopped.");
+        _logger.LogInformation(
+            "Email background worker stopped."
+        );
     }
 }
