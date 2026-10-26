@@ -27,6 +27,8 @@ The project consists of:
 - A REST API backend built with ASP.NET Core
 - A React + TypeScript web frontend
 - PostgreSQL as the relational database
+- Redis Streams for asynchronous email job processing
+- Resend for transactional email delivery
 - SignalR for real-time notifications
 
 The project focuses on applying practical software engineering concepts such as layered architecture, authentication and authorization, data integrity, optimistic concurrency, audit fields, soft deletion, pagination, filtering, sorting, activity logging, and real-time communication.
@@ -123,6 +125,25 @@ Notifications are delivered through:
 - SignalR WebSocket connection for real-time delivery
 
 The frontend automatically receives new notifications without requiring a page refresh.
+
+---
+
+### Email Notifications
+
+Ticket creation can trigger email notifications for administrators.
+
+The email delivery pipeline uses:
+
+- **Transactional outbox** stored in PostgreSQL to persist email jobs alongside ticket creation
+- **OutboxBackgroundWorker** to publish pending outbox messages to Redis Streams
+- **Redis Streams** as the email job queue
+- **EmailBackgroundWorker** to consume queued jobs asynchronously
+- **Resend** to deliver emails
+- Retry handling and a dead-letter stream for email jobs that repeatedly fail
+
+This keeps email delivery out of the ticket-creation request path. If Redis is temporarily unavailable after the ticket transaction commits, the outbox record remains in PostgreSQL and can be published later.
+
+The pipeline provides at-least-once processing rather than exactly-once delivery. A failure after publishing to Redis but before marking the outbox record as processed can result in a duplicate queued email. Retry scheduling and duplicate-delivery protection can be improved further.
 
 ---
 
@@ -404,6 +425,8 @@ The architecture is intentionally kept straightforward. The goal is to maintain 
 - **Entity Framework Core 10**
 - **PostgreSQL**
 - **Npgsql**
+- **Redis / Redis Streams**
+- **Resend**
 - **JWT Bearer Authentication**
 - **SignalR**
 - **BCrypt**
@@ -427,6 +450,7 @@ The architecture is intentionally kept straightforward. The goal is to maintain 
 
 - **Docker**
 - **Docker Compose**
+- **Redis 7**
 - **Nginx Proxy Manager**
 - **Cloudflare Tunnel**
 - **Cloudflare**
@@ -645,6 +669,7 @@ The database contains entities for:
 - Notifications
 - Refresh tokens
 - Activity logs
+- Outbox messages for asynchronous email processing
 
 ---
 
@@ -714,6 +739,7 @@ Make sure the following are installed:
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/)
 - PostgreSQL
+- Redis 7 (for local email queue processing)
 - Node.js and npm
 - Git
 
@@ -772,6 +798,8 @@ From the backend directory:
 ```bash
 dotnet ef database update
 ```
+
+The application also calls `Database.MigrateAsync()` during startup, so pending EF Core migrations are applied when the backend starts. For production deployments, ensure migrations are compatible with the current database schema before deploying. If a table such as `OutboxMessages` is created manually in Supabase, reconcile that schema with EF Core migration history to avoid duplicate-table errors.
 
 ---
 
@@ -849,6 +877,10 @@ Make sure the backend API is running at the same time.
 - [x] Ticket numbers
 - [x] Activity logging
 - [x] API documentation
+- [x] Redis Streams email queue
+- [x] Asynchronous email delivery with Resend
+- [x] PostgreSQL transactional outbox for ticket-created email jobs
+- [x] Background workers for outbox publishing and email processing
 
 ### Frontend
 
@@ -899,7 +931,7 @@ Possible future improvements include:
 - Ticket categories
 - Ticket assignment
 - File attachments
-- Email notifications
+- Email delivery hardening, including retry backoff and duplicate-delivery protection
 - SLA tracking
 - Dashboard analytics
 - Advanced search
