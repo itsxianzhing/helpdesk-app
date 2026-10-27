@@ -38,6 +38,27 @@ builder.Services.AddControllers(options =>
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<IUserIdProvider, SignalRUserIdProvider>();
 
+var allowedFrontendOrigins = builder.Configuration
+    .GetSection("Frontend:AllowedOrigins")
+    .GetChildren()
+    .Select(section => section.Value)
+    .Where(origin => !string.IsNullOrWhiteSpace(origin))
+    .Select(origin => origin!)
+    .ToArray();
+
+if (allowedFrontendOrigins.Length == 0)
+{
+    allowedFrontendOrigins =
+    [
+        "http://localhost:5173",
+        "http://localhost:4173",
+        "https://helpdesk.tansys.my.id"
+    ];
+}
+
+builder.Services.AddSingleton(
+    new FrontendOriginPolicy(allowedFrontendOrigins));
+
 builder.Services.AddSingleton<IConnectionMultiplexer>(
     ConnectionMultiplexer.Connect(
         builder.Configuration["Redis:ConnectionString"]!
@@ -49,11 +70,7 @@ builder.Services.AddCors(options =>
     options.AddPolicy("Frontend", policy =>
     {
         policy
-            .WithOrigins(
-                "http://localhost:5173",
-                "http://localhost:4173",
-                "https://helpdesk.tansys.my.id"
-            )
+            .WithOrigins(allowedFrontendOrigins)
             .AllowAnyHeader()
             .AllowAnyMethod()
             .AllowCredentials();

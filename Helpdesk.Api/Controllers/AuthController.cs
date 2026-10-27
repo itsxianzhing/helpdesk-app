@@ -9,10 +9,14 @@ namespace Helpdesk.Controllers;
 public class AuthController : ControllerBase
 {
     private readonly AuthService _authService;
+    private readonly FrontendOriginPolicy _frontendOriginPolicy;
 
-    public AuthController(AuthService authService)
+    public AuthController(
+        AuthService authService,
+        FrontendOriginPolicy frontendOriginPolicy)
     {
         _authService = authService;
+        _frontendOriginPolicy = frontendOriginPolicy;
     }
 
     [HttpPost("login")]
@@ -43,6 +47,14 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> Refresh(
         CancellationToken cancellationToken)
     {
+        if (!_frontendOriginPolicy.IsAllowed(Request))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                message = "Forbidden."
+            });
+        }
+
         if (!Request.Cookies.TryGetValue(
             "refreshToken",
             out var refreshToken))
@@ -76,6 +88,14 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> Logout(
         CancellationToken cancellationToken)
     {
+        if (!_frontendOriginPolicy.IsAllowed(Request))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                message = "Forbidden."
+            });
+        }
+
         Request.Cookies.TryGetValue(
             "refreshToken",
             out var refreshToken);
