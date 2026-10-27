@@ -129,62 +129,94 @@ public class AuthService
     {
         var tokenHash = _refreshTokenService.HashToken(refreshToken);
 
-        var storedToken = await _context.RefreshTokens
-            .Include(rt => rt.User)
-            .FirstOrDefaultAsync(
-                rt => rt.TokenHash == tokenHash,
+        await using var transaction =
+            await _context.Database.BeginTransactionAsync(
                 cancellationToken);
 
-        if (storedToken == null)
-            throw new UnauthorizedException("Invalid refresh token.");
-
-        if (storedToken.RevokedAt.HasValue)
-            throw new UnauthorizedException("Refresh token has been revoked.");
-
-        if (storedToken.ExpiresAt <= DateTime.UtcNow)
-            throw new UnauthorizedException("Refresh token has expired.");
-
-        if (storedToken.User == null ||
-            storedToken.User.Status != UserStatus.Active)
-            throw new UnauthorizedException("User is inactive.");
-
-        // Revoke old refresh token
-        storedToken.RevokedAt = DateTime.UtcNow;
-
-        // Generate new tokens
-        var accessToken = _jwtService.GenerateToken(storedToken.User);
-
-        var newRefreshToken = _refreshTokenService.GenerateToken();
-        var newRefreshTokenHash =
-            _refreshTokenService.HashToken(newRefreshToken);
-        var newRefreshTokenExpiresAt =
-            _refreshTokenService.GetExpiration();
-
-        var newRefreshTokenEntity = new RefreshToken
+        try
         {
-            UserId = storedToken.User.Id,
-            TokenHash = newRefreshTokenHash,
-            ExpiresAt = newRefreshTokenExpiresAt,
-            CreatedAt = DateTime.UtcNow
-        };
+            var storedToken = await _context.RefreshTokens
+                .AsNoTracking()
+                .Include(rt => rt.User)
+                .FirstOrDefaultAsync(
+                    rt => rt.TokenHash == tokenHash,
+                    cancellationToken);
 
-        _context.RefreshTokens.Add(newRefreshTokenEntity);
+            if (storedToken == null)
+                throw new UnauthorizedException("Invalid refresh token.");
 
-        await _context.SaveChangesAsync(cancellationToken);
+            var now = DateTime.UtcNow;
 
-        return new AuthResult
-        {
-            Response = new AuthResponse
+            if (storedToken.RevokedAt.HasValue)
+                throw new UnauthorizedException("Refresh token has been revoked.");
+
+            if (storedToken.ExpiresAt <= now)
+                throw new UnauthorizedException("Refresh token has expired.");
+
+            if (storedToken.User == null ||
+                storedToken.User.Status != UserStatus.Active)
+                throw new UnauthorizedException("User is inactive.");
+
+            // ExecuteUpdateAsync is intentionally used instead of the tracked
+            // entity. The predicate is the atomic claim: only one request can
+            // change an active, unexpired token from null to a revocation time.
+            var claimedRows = await _context.RefreshTokens
+                .Where(rt =>
+                    rt.Id == storedToken.Id &&
+                    rt.RevokedAt == null &&
+                    rt.ExpiresAt > now)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(
+                        rt => rt.RevokedAt,
+                        now),
+                    cancellationToken);
+
+            if (claimedRows != 1)
+                throw new UnauthorizedException("Refresh token is no longer valid.");
+
+            // Generate new tokens only after the old token has been claimed.
+            var accessToken = _jwtService.GenerateToken(storedToken.User);
+
+            var newRefreshToken = _refreshTokenService.GenerateToken();
+            var newRefreshTokenHash =
+                _refreshTokenService.HashToken(newRefreshToken);
+            var newRefreshTokenExpiresAt =
+                _refreshTokenService.GetExpiration();
+
+            var newRefreshTokenEntity = new RefreshToken
             {
-                Token = accessToken,
-                Id = storedToken.User.Id,
-                Name = storedToken.User.Name,
-                Email = storedToken.User.Email,
-                Role = storedToken.User.Role.ToString()
-            },
-            RefreshToken = newRefreshToken,
-            RefreshTokenExpiresAt = newRefreshTokenExpiresAt
-        };
+                UserId = storedToken.User.Id,
+                TokenHash = newRefreshTokenHash,
+                ExpiresAt = newRefreshTokenExpiresAt,
+                CreatedAt = DateTime.UtcNow
+            };
+
+            _context.RefreshTokens.Add(newRefreshTokenEntity);
+
+            // The claim and replacement are committed together. If this save
+            // fails, disposing the uncommitted transaction rolls back the claim.
+            await _context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return new AuthResult
+            {
+                Response = new AuthResponse
+                {
+                    Token = accessToken,
+                    Id = storedToken.User.Id,
+                    Name = storedToken.User.Name,
+                    Email = storedToken.User.Email,
+                    Role = storedToken.User.Role.ToString()
+                },
+                RefreshToken = newRefreshToken,
+                RefreshTokenExpiresAt = newRefreshTokenExpiresAt
+            };
+        }
+        catch
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            throw;
+        }
     }
 
     public async Task Logout(
