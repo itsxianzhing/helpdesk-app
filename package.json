@@ -1,0 +1,9 @@
+{
+  "name": "helpdesk",
+  "private": true,
+  "scripts": {
+    "dev": "bash scripts/dev.sh",
+    "dev:api": "dotnet run --project Helpdesk.Api",
+    "dev:web": "npm --prefix helpdesk-web run dev"
+  }
+}
